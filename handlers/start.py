@@ -1,3 +1,4 @@
+import html
 import os
 from urllib.parse import quote
 from aiogram import Router, F
@@ -223,12 +224,12 @@ async def show_support(message: Message):
         ]
     )
     await message.answer(
-        f"🆘 **{BOT_NAME} — Support Center**\n"
+        f"🆘 <b>{html.escape(BOT_NAME)} — Support Center</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
         f"Need help with a deposit, tool, or HWID reset?\n"
         f"Contact our support or send a direct message to Admin below:",
         reply_markup=kb,
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
 
 
@@ -277,9 +278,9 @@ async def show_main_channel(message: Message):
         inline_keyboard=[[InlineKeyboardButton(text="📢 Open Main Channel", url=channel_link)]]
     )
     await message.answer(
-        f"📢 **{BOT_NAME} — Official Main Channel**\n"
+        f"📢 <b>{html.escape(BOT_NAME)} — Official Main Channel</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"Stay updated with tool updates, offers & news:\n{channel_link}",
+        f"Stay updated with tool updates, offers & news:\n{html.escape(channel_link)}",
         reply_markup=kb,
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )

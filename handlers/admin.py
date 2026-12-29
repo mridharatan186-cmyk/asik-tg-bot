@@ -1,4 +1,5 @@
 import asyncio
+import html
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
@@ -1112,13 +1113,13 @@ async def cb_adm_force_join(callback: CallbackQuery):
         ]
     )
     await callback.message.edit_text(
-        f"🔒 **Force Join Settings**\n\n"
-        f"• Status: **{'ON 🟢' if enabled else 'OFF 🔴'}**\n"
-        f"• Channel: `{ch or 'Not Set'}`\n"
-        f"• Link: {link}\n\n"
-        f"_Note: Bot must be an Admin in the Force Join channel!_",
+        f"🔒 <b>Force Join Settings</b>\n\n"
+        f"• Status: <b>{'ON 🟢' if enabled else 'OFF 🔴'}</b>\n"
+        f"• Channel: <code>{html.escape(ch or 'Not Set')}</code>\n"
+        f"• Link: {html.escape(link)}\n\n"
+        f"<i>Note: Bot must be an Admin in the Force Join channel!</i>",
         reply_markup=kb,
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
     await callback.answer()
 
@@ -1147,11 +1148,11 @@ async def cb_adm_links(callback: CallbackQuery):
         ]
     )
     await callback.message.edit_text(
-        f"🔗 **Channel & Support Links**\n\n"
-        f"• Main Channel: {main_ch}\n"
-        f"• Support: {supp}",
+        f"🔗 <b>Channel & Support Links</b>\n\n"
+        f"• Main Channel: {html.escape(main_ch)}\n"
+        f"• Support: {html.escape(supp)}",
         reply_markup=kb,
-        parse_mode="Markdown",
+        parse_mode="HTML",
     )
     await callback.answer()
 
