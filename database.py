@@ -320,6 +320,46 @@ async def get_all_user_ids() -> List[int]:
             return [r[0] for r in rows]
 
 
+async def get_users_paginated(offset: int = 0, limit: int = 10) -> tuple[List[Dict[str, Any]], int]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT COUNT(*) FROM users") as cur:
+            total = (await cur.fetchone())[0]
+        async with db.execute(
+            "SELECT * FROM users ORDER BY total_spent DESC, created_at DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+        return rows, total
+
+
+async def search_users(query: str, limit: int = 10) -> List[Dict[str, Any]]:
+    q = query.strip().lstrip("@")
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        if q.isdigit():
+            async with db.execute(
+                "SELECT * FROM users WHERE user_id = ? OR LOWER(username) LIKE LOWER(?) LIMIT ?",
+                (int(q), f"%{q}%", limit),
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        async with db.execute(
+            "SELECT * FROM users WHERE LOWER(username) LIKE LOWER(?) OR LOWER(full_name) LIKE LOWER(?) ORDER BY total_spent DESC LIMIT ?",
+            (f"%{q}%", f"%{q}%", limit),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_user_deposits_total(user_id: int) -> tuple[int, float]:
+    async with aiosqlite.connect(DB_PATH) as db:
+        async with db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM deposits WHERE user_id = ? AND status = 'approved'",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+            return (row[0], float(row[1])) if row else (0, 0.0)
+
+
 async def credit_referral_commission(
     buyer_id: int, purchase_or_deposit_amount: float, event_type: str = "both"
 ) -> Optional[Dict[str, Any]]:

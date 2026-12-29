@@ -1240,14 +1240,119 @@ async def fsm_save_setting(message: Message, state: FSMContext):
         asyncio.create_task(_notify_pay_change())
 
 
-# ---------------- USER MANAGEMENT ----------------
+# ---------------- USER MANAGEMENT (ALL USERS + SEARCH + DETAILS) ----------------
+async def _build_user_detail_payload(uid: int):
+    u = await db.get_user(uid)
+    if not u:
+        return None, None
+    orders_cnt = await db.get_user_orders_count(uid)
+    dep_cnt, dep_total = await db.get_user_deposits_total(uid)
+    ref_cnt = await db.get_referral_count(uid)
+    ban_label = "🔓 Unban User" if u["is_banned"] else "🚫 Ban User"
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="💰 Add/Deduct Balance", callback_data=f"adm_ubal_{uid}"),
+                InlineKeyboardButton(text="📦 User Orders", callback_data=f"adm_uorders_{uid}"),
+            ],
+            [InlineKeyboardButton(text=ban_label, callback_data=f"adm_uban_{uid}")],
+            [
+                InlineKeyboardButton(text="📋 All Users", callback_data="adm_users_list_0"),
+                InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home"),
+            ],
+        ]
+    )
+    uname = f"@{u['username']}" if u.get("username") else "N/A"
+    text = (
+        f"👤 <b>User Details</b> (<code>{uid}</code>)\n"
+        f"━━━━━━━━━━━━━━━━━━━━━━\n"
+        f"• Name: <b>{html.escape(u['full_name'] or 'N/A')}</b> ({html.escape(uname)})\n"
+        f"• Status: {'🚫 BANNED' if u['is_banned'] else '✅ Active'}\n"
+        f"• Balance: <b>{html.escape(fmt_money(u['balance']))}</b>\n"
+        f"• Total Spent (Uses): <b>{html.escape(fmt_money(u['total_spent']))}</b>\n"
+        f"• Orders: <b>{orders_cnt}</b>\n"
+        f"• Approved Deposits: <b>{dep_cnt}</b> ({html.escape(fmt_money(dep_total))})\n"
+        f"• Referrals: <b>{ref_cnt}</b> | Ref Income: <b>{html.escape(fmt_money(u['referral_earnings']))}</b>\n"
+        f"• Referred By: <code>{u['referred_by'] or 'None'}</code>\n"
+        f"• Joined: {html.escape(str(u.get('created_at', '')))}"
+    )
+    return text, kb
+
+
 @router.callback_query(F.data == "adm_users")
 async def cb_adm_users(callback: CallbackQuery, state: FSMContext):
     if not is_admin(callback.from_user.id):
         return
+    await state.clear()
+    s = await db.get_bot_stats()
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"📋 View All Users ({s['total_users']})", callback_data="adm_users_list_0", style="primary")],
+            [InlineKeyboardButton(text="🔍 Search User (ID / @user / Name)", callback_data="adm_user_search", style="success")],
+            [InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home")],
+        ]
+    )
+    await callback.message.edit_text(
+        f"👤 **User Management**\n\n"
+        f"• Total Users: **{s['total_users']}**\n\n"
+        f"View all users sorted by usage, or search a specific user:",
+        reply_markup=kb,
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_users_list_"))
+async def cb_adm_users_list(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    page = max(0, int(callback.data.split("_")[-1]))
+    per_page = 10
+    users, total = await db.get_users_paginated(offset=page * per_page, limit=per_page)
+    if not users and page > 0:
+        page = 0
+        users, total = await db.get_users_paginated(offset=0, limit=per_page)
+
+    rows = []
+    for u in users:
+        status_dot = "🚫" if u["is_banned"] else "👤"
+        label_name = u["full_name"] or (f"@{u['username']}" if u["username"] else str(u["user_id"]))
+        rows.append([
+            InlineKeyboardButton(
+                text=f"{status_dot} {label_name[:18]} | Spent: {u['total_spent']:.0f} | Bal: {u['balance']:.0f}",
+                callback_data=f"adm_uview_{u['user_id']}",
+            )
+        ])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton(text="⬅️ Prev", callback_data=f"adm_users_list_{page - 1}"))
+    if (page + 1) * per_page < total:
+        nav.append(InlineKeyboardButton(text="Next ➡️", callback_data=f"adm_users_list_{page + 1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([
+        InlineKeyboardButton(text="🔍 Search", callback_data="adm_user_search", style="success"),
+        InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home"),
+    ])
+
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    await callback.message.edit_text(
+        f"📋 **All Users** (Page {page + 1}/{total_pages} • Total: {total})\n"
+        f"_Sorted by highest usage (Total Spent). Tap any user for full details:_",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "adm_user_search")
+async def cb_adm_user_search(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        return
     await state.set_state(AdminStates.lookup_user_id)
     await callback.message.edit_text(
-        "👤 **User Management**\n\nSend the **User ID** (numeric) to manage:",
+        "🔍 **Search User**\n\nSend **User ID**, **@username**, or **Name**:",
         reply_markup=cancel_kb(),
         parse_mode="Markdown",
     )
@@ -1256,36 +1361,73 @@ async def cb_adm_users(callback: CallbackQuery, state: FSMContext):
 
 @router.message(AdminStates.lookup_user_id)
 async def fsm_lookup_user(message: Message, state: FSMContext):
-    try:
-        uid = int(message.text.strip())
-    except ValueError:
-        await message.answer("❌ Please enter a valid numeric User ID:")
+    q = (message.text or "").strip()
+    if not q:
+        await message.answer("❌ Enter a User ID, @username, or Name:")
         return
 
-    u = await db.get_user(uid)
-    if not u:
-        await message.answer("❌ User not found in database.")
+    matches = await db.search_users(q, limit=10)
+    if not matches:
+        await message.answer("❌ No matching user found.", reply_markup=admin_main_kb())
         await state.clear()
         return
 
     await state.clear()
-    ban_label = "🔓 Unban User" if u["is_banned"] else "🚫 Ban User"
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="💰 Add/Deduct Balance", callback_data=f"adm_ubal_{uid}")],
-            [InlineKeyboardButton(text=ban_label, callback_data=f"adm_uban_{uid}")],
-            [InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home")],
+    if len(matches) == 1:
+        text, kb = await _build_user_detail_payload(matches[0]["user_id"])
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+        return
+
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=f"👤 {(u['full_name'] or str(u['user_id']))[:20]} (@{u['username'] or 'N/A'}) — {u['total_spent']:.0f}",
+                callback_data=f"adm_uview_{u['user_id']}",
+            )
         ]
-    )
+        for u in matches
+    ]
+    rows.append([InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home")])
     await message.answer(
-        f"👤 **User Info (`{uid}`)**\n\n"
-        f"• Name: {u['full_name']} (@{u['username'] or 'N/A'})\n"
-        f"• Balance: **{fmt_money(u['balance'])}**\n"
-        f"• Total Spent: {fmt_money(u['total_spent'])}\n"
-        f"• Status: {'🚫 BANNED' if u['is_banned'] else '✅ Active'}",
-        reply_markup=kb,
+        f"🔍 **Found {len(matches)} Users**\nTap a user to view full details:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="Markdown",
     )
+
+
+@router.callback_query(F.data.startswith("adm_uview_"))
+async def cb_adm_uview(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    uid = int(callback.data.split("_")[-1])
+    text, kb = await _build_user_detail_payload(uid)
+    if not text:
+        await callback.answer("User not found.", show_alert=True)
+        return
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_uorders_"))
+async def cb_adm_uorders(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    uid = int(callback.data.split("_")[-1])
+    orders = await db.get_user_orders(uid, limit=10)
+    if not orders:
+        await callback.answer("This user has no orders yet.", show_alert=True)
+        return
+    lines = [f"📦 <b>Recent Orders for</b> <code>{uid}</code>\n"]
+    for o in orders:
+        lines.append(
+            f"• <b>#{o['id']}</b> — {html.escape(o['product_name'])} | "
+            f"<b>{html.escape(fmt_money(o['final_price']))}</b> ({html.escape(o['status'])})"
+        )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="🔙 Back to User", callback_data=f"adm_uview_{uid}")]]
+    )
+    await callback.message.edit_text("\n".join(lines), reply_markup=kb, parse_mode="HTML")
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("adm_ubal_"))
