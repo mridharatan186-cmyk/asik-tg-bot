@@ -1,0 +1,30 @@
+services:
+  - type: worker
+    name: tools-bd-bot
+    runtime: docker
+    plan: starter
+    disk:
+      name: bot-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DB_PATH
+        value: /data/bot_database.db
+      - key: BOT_NAME
+        value: TOOLS BD
+      - key: CURRENCY
+        value: BDT
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: BINANCE_API_KEY
+        sync: false
+      - key: BINANCE_API_SECRET
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_API_KEY
+        sync: false
+      - key: LICENSE_SIGN_SECRET
+        sync: false
