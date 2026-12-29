@@ -15,6 +15,7 @@ BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "")
 BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "")
 CURRENCY = os.getenv("CURRENCY", "BDT")
 DB_PATH = os.getenv("DB_PATH", "bot_database.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 # Firebase License Auth Config (loaded from .env)
 FIREBASE_PROJECT_ID = os.getenv("FIREBASE_PROJECT_ID", "")
