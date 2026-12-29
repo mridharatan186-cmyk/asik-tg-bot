@@ -7,7 +7,6 @@ from aiogram.fsm.state import State, StatesGroup
 
 import database as db
 import license_api
-from config import ADMIN_IDS
 from keyboards import products_list_kb, categories_list_kb, product_detail_kb, force_join_kb, cancel_kb
 from utils import fmt_money, check_force_join
 from handlers.start import ensure_access
@@ -229,7 +228,7 @@ async def _execute_purchase(callback: CallbackQuery, prod_id: int, plan_id: int 
             f"ℹ️ {delivered}",
             parse_mode="Markdown",
         )
-        for admin_id in ADMIN_IDS:
+        for admin_id in await db.get_all_admin_ids():
             try:
                 await callback.bot.send_message(
                     admin_id,

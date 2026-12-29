@@ -33,7 +33,10 @@ DEFAULT_SETTINGS = {
     "nagad_emoji_id": "",
     "rocket_emoji_id": "",
     "binance_emoji_id": "",
+    "extra_admin_ids": "",
 }
+
+EXTRA_ADMIN_SET: set[int] = set()
 
 
 async def init_db():
@@ -161,6 +164,7 @@ async def init_db():
             "INSERT OR IGNORE INTO categories (name) SELECT DISTINCT COALESCE(NULLIF(TRIM(category), ''), 'General') FROM products"
         )
         await db.commit()
+    await refresh_extra_admins()
 
 
 # ---------------- SETTINGS (WITH FAST IN-MEMORY CACHE) ----------------
@@ -194,6 +198,34 @@ async def set_setting(key: str, value: str):
         await db.commit()
     if _SETTINGS_CACHE is not None:
         _SETTINGS_CACHE[key] = str(value)
+
+
+async def refresh_extra_admins():
+    global EXTRA_ADMIN_SET
+    raw = await get_setting("extra_admin_ids", "")
+    EXTRA_ADMIN_SET = {int(x.strip()) for x in raw.split(",") if x.strip().isdigit()}
+
+
+async def get_all_admin_ids() -> List[int]:
+    from config import ADMIN_IDS
+    await refresh_extra_admins()
+    combined = list(ADMIN_IDS)
+    for uid in sorted(EXTRA_ADMIN_SET):
+        if uid not in combined:
+            combined.append(uid)
+    return combined
+
+
+async def add_extra_admin(uid: int):
+    await refresh_extra_admins()
+    EXTRA_ADMIN_SET.add(int(uid))
+    await set_setting("extra_admin_ids", ",".join(str(x) for x in sorted(EXTRA_ADMIN_SET)))
+
+
+async def remove_extra_admin(uid: int):
+    await refresh_extra_admins()
+    EXTRA_ADMIN_SET.discard(int(uid))
+    await set_setting("extra_admin_ids", ",".join(str(x) for x in sorted(EXTRA_ADMIN_SET)))
 
 
 async def get_binance_credentials() -> tuple[str, str]:

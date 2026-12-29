@@ -235,7 +235,10 @@ def admin_main_kb() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="👤 User Manage", callback_data="adm_users"),
                 InlineKeyboardButton(text="📢 Broadcast", callback_data="adm_broadcast"),
             ],
-            [InlineKeyboardButton(text="📊 Bot Stats", callback_data="adm_stats")],
+            [
+                InlineKeyboardButton(text="👑 Manage Admins", callback_data="adm_admins"),
+                InlineKeyboardButton(text="📊 Bot Stats", callback_data="adm_stats"),
+            ],
         ]
     )
 

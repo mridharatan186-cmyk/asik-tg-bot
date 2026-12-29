@@ -3,7 +3,7 @@ from collections import defaultdict
 from typing import Callable, Dict, Any, Awaitable
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, Message, CallbackQuery
-from config import ADMIN_IDS
+from utils import is_admin
 
 
 class RateLimitMiddleware(BaseMiddleware):
@@ -26,7 +26,7 @@ class RateLimitMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         uid = user.id
-        if uid in ADMIN_IDS:
+        if is_admin(uid):
             return await handler(event, data)
 
         now = time.monotonic()

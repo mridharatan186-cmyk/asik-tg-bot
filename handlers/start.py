@@ -14,7 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
 import database as db
-from config import BOT_NAME, LOGO_PATH, ADMIN_IDS
+from config import BOT_NAME, LOGO_PATH
 from keyboards import main_menu_kb, force_join_kb, cancel_kb
 from utils import check_force_join, is_admin, fmt_money
 
@@ -254,7 +254,7 @@ async def fsm_support_message(message: Message, state: FSMContext):
             [InlineKeyboardButton(text="💬 Reply to User", callback_data=f"adm_reply_{message.from_user.id}")]
         ]
     )
-    for admin_id in ADMIN_IDS:
+    for admin_id in await db.get_all_admin_ids():
         try:
             await message.bot.send_message(
                 admin_id,

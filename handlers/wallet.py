@@ -7,7 +7,6 @@ from aiogram.fsm.state import State, StatesGroup
 
 import database as db
 from binance_api import verify_binance_payment
-from config import ADMIN_IDS
 from keyboards import add_money_kb, cancel_kb, deposit_approve_kb, force_join_kb
 from utils import fmt_money, check_force_join
 from handlers.start import ensure_access
@@ -330,7 +329,7 @@ async def process_manual_trx(message: Message, state: FSMContext):
         f"💰 Amount: **{fmt_money(amount)}**\n"
         f"🧾 TrxID: `{trx_id}`"
     )
-    for admin_id in ADMIN_IDS:
+    for admin_id in await db.get_all_admin_ids():
         try:
             await message.bot.send_message(
                 admin_id,

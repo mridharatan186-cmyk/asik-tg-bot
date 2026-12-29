@@ -8,7 +8,7 @@ _FJ_CACHE: dict[tuple[int, str], float] = {}
 
 
 def is_admin(user_id: int) -> bool:
-    return user_id in ADMIN_IDS
+    return user_id in ADMIN_IDS or user_id in db.EXTRA_ADMIN_SET
 
 
 def fmt_money(amount: float) -> str:

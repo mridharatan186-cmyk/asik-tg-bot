@@ -43,6 +43,9 @@ class AdminStates(StatesGroup):
     # Add category
     add_cat_name = State()
 
+    # Add extra admin
+    add_admin_id = State()
+
     # Edit setting
     edit_setting_val = State()
 
@@ -1509,6 +1512,82 @@ async def fsm_adm_reply(message: Message, state: FSMContext):
         await message.answer(f"✅ Reply sent to `{uid}`!", parse_mode="Markdown")
     except Exception as e:
         await message.answer(f"❌ Failed to send reply: {e}")
+
+
+# ---------------- MANAGE ADMINS ----------------
+@router.callback_query(F.data == "adm_admins")
+async def cb_adm_admins(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    from config import ADMIN_IDS
+    await db.refresh_extra_admins()
+    rows = [
+        [InlineKeyboardButton(text="➕ Add New Admin", callback_data="adm_admin_add", style="success")]
+    ]
+    for uid in sorted(db.EXTRA_ADMIN_SET):
+        if uid not in ADMIN_IDS:
+            rows.append([
+                InlineKeyboardButton(text=f"🗑 Remove Admin: {uid}", callback_data=f"adm_admin_del_{uid}", style="danger")
+            ])
+    rows.append([InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home")])
+    super_list = ", ".join(f"`{x}`" for x in ADMIN_IDS) or "None"
+    extra_list = ", ".join(f"`{x}`" for x in sorted(db.EXTRA_ADMIN_SET) if x not in ADMIN_IDS) or "None"
+    await callback.message.edit_text(
+        f"👑 **Manage Admins**\n\n"
+        f"• Super Admins (`.env`): {super_list}\n"
+        f"• Added Admins: {extra_list}\n\n"
+        f"Tap **➕ Add New Admin** to add someone by their Telegram User ID:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "adm_admin_add")
+async def cb_adm_admin_add(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        return
+    await state.set_state(AdminStates.add_admin_id)
+    await callback.message.edit_text(
+        "👑 **Add New Admin**\n\nSend the **Telegram User ID** (numeric) of the person to make Admin:",
+        reply_markup=cancel_kb(),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.message(AdminStates.add_admin_id)
+async def fsm_adm_admin_add(message: Message, state: FSMContext):
+    raw = (message.text or "").strip()
+    if not raw.isdigit():
+        await message.answer("❌ Invalid User ID. Send a numeric Telegram User ID:")
+        return
+    uid = int(raw)
+    await db.add_extra_admin(uid)
+    await state.clear()
+    await message.answer(
+        f"✅ User `{uid}` is now an **Admin**! They can use `/admin` immediately.",
+        reply_markup=admin_main_kb(),
+        parse_mode="Markdown",
+    )
+    try:
+        await message.bot.send_message(
+            uid,
+            "👑 You have been promoted to **Admin** on **TOOLS BD**! Send `/start` or `/admin` to open the Admin Panel.",
+            parse_mode="Markdown",
+        )
+    except Exception:
+        pass
+
+
+@router.callback_query(F.data.startswith("adm_admin_del_"))
+async def cb_adm_admin_del(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    uid = int(callback.data.split("_")[-1])
+    await db.remove_extra_admin(uid)
+    await callback.answer(f"Removed admin {uid}!", show_alert=True)
+    await cb_adm_admins(callback)
 
 
 # ---------------- PENDING MANUAL ORDERS ----------------
