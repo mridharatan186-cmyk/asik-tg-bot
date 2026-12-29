@@ -10,10 +10,10 @@ DEFAULT_SETTINGS = {
     "refer_trigger": "both",
     "global_discount": "0",
     "min_deposit": "10",
-    "force_join_enabled": "0",
-    "force_join_channel": "",
-    "force_join_link": "https://t.me/your_channel",
-    "main_channel_link": "https://t.me/your_main_channel",
+    "force_join_enabled": "1",
+    "force_join_channel": "@InstagramToolsBd",
+    "force_join_link": "https://t.me/InstagramToolsBd",
+    "main_channel_link": "https://t.me/InstagramToolsBd",
     "support_link": "https://t.me/your_support",
     "bkash_number": "01700000000",
     "bkash_note": "Send Money (Personal) to this bKash number, then enter Amount & TrxID.",
@@ -33,7 +33,7 @@ DEFAULT_SETTINGS = {
     "nagad_emoji_id": "",
     "rocket_emoji_id": "",
     "binance_emoji_id": "",
-    "extra_admin_ids": "",
+    "extra_admin_ids": "6930090558",
 }
 
 EXTRA_ADMIN_SET: set[int] = set()
