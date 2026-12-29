@@ -1,3 +1,4 @@
+import logging
 import time
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus
@@ -39,14 +40,19 @@ async def check_force_join(bot: Bot, user_id: int) -> tuple[bool, str]:
 
     try:
         member = await bot.get_chat_member(chat_id=channel, user_id=user_id)
-        if member.status in (
+        is_member = member.status in (
             ChatMemberStatus.MEMBER,
             ChatMemberStatus.ADMINISTRATOR,
             ChatMemberStatus.CREATOR,
-        ):
+        ) or (
+            member.status == ChatMemberStatus.RESTRICTED
+            and getattr(member, "is_member", False)
+        )
+        if is_member:
             _FJ_CACHE[cache_key] = now + 60.0
             return True, ""
         _FJ_CACHE.pop(cache_key, None)
         return False, invite_link
-    except Exception:
+    except Exception as e:
+        logging.warning("Force join check failed for channel=%s user=%s: %s", channel, user_id, e)
         return False, invite_link
