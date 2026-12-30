@@ -1,8 +1,11 @@
 import asyncio
+import csv
 import html
+import io
+import json
 from aiogram import Router, F
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 
@@ -46,6 +49,11 @@ class AdminStates(StatesGroup):
 
     # Add extra admin
     add_admin_id = State()
+
+    # Add promo coupon
+    coupon_code = State()
+    coupon_disc = State()
+    coupon_max = State()
 
     # Edit setting
     edit_setting_val = State()
@@ -1842,6 +1850,153 @@ async def cb_adm_admin_del(callback: CallbackQuery):
     await db.remove_extra_admin(uid)
     await callback.answer(f"Removed admin {uid}!", show_alert=True)
     await cb_adm_admins(callback)
+
+
+# ---------------- PROMO / COUPON CODES ----------------
+@router.callback_query(F.data == "adm_coupons")
+async def cb_adm_coupons(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    coupons = await db.get_coupons()
+    rows = [
+        [InlineKeyboardButton(text="➕ Create Promo Code", callback_data="adm_coup_add", style="success")]
+    ]
+    for c in coupons:
+        lim = "∞" if c["max_uses"] == 0 else str(c["max_uses"])
+        rows.append([
+            InlineKeyboardButton(
+                text=f"🗑 {c['code']} ({c['discount_percent']:.0f}% OFF | {c['used_count']}/{lim})",
+                callback_data=f"adm_coup_del_{c['code']}",
+                style="danger",
+            )
+        ])
+    rows.append([InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_home")])
+    await callback.message.edit_text(
+        "🎟 **Promo / Coupon Codes**\n\nCreate discount codes for buyers or tap an existing code to delete:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "adm_coup_add")
+async def cb_coup_add(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        return
+    await state.set_state(AdminStates.coupon_code)
+    await callback.message.edit_text(
+        "🎟 **Create Promo Code (1/3)**\n\nEnter the **Code** (e.g. `TOOLS20`):",
+        reply_markup=cancel_kb(),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.message(AdminStates.coupon_code)
+async def fsm_coup_code(message: Message, state: FSMContext):
+    code = (message.text or "").strip().upper().replace(" ", "")
+    if len(code) < 2 or len(code) > 24:
+        await message.answer("❌ Enter a valid code (2–24 characters, no spaces):")
+        return
+    await state.update_data(coupon_code=code)
+    await state.set_state(AdminStates.coupon_disc)
+    await message.answer(
+        f"🏷 **(2/3)** Enter **Discount %** for `{code}` (1 to 95):",
+        parse_mode="Markdown",
+    )
+
+
+@router.message(AdminStates.coupon_disc)
+async def fsm_coup_disc(message: Message, state: FSMContext):
+    try:
+        disc = float(message.text.strip())
+        if disc <= 0 or disc > 95:
+            raise ValueError()
+    except ValueError:
+        await message.answer("❌ Enter a number between `1` and `95`:", parse_mode="Markdown")
+        return
+    await state.update_data(coupon_disc=disc)
+    await state.set_state(AdminStates.coupon_max)
+    await message.answer(
+        "🔢 **(3/3)** Enter **Max Uses** (e.g. `50`, or `0` for Unlimited):",
+        parse_mode="Markdown",
+    )
+
+
+@router.message(AdminStates.coupon_max)
+async def fsm_coup_max(message: Message, state: FSMContext):
+    try:
+        max_uses = int(message.text.strip())
+        if max_uses < 0:
+            raise ValueError()
+    except ValueError:
+        await message.answer("❌ Enter a non-negative integer (`0` for unlimited):", parse_mode="Markdown")
+        return
+    data = await state.get_data()
+    await db.create_coupon(data["coupon_code"], data["coupon_disc"], max_uses)
+    await state.clear()
+    lim = "Unlimited" if max_uses == 0 else str(max_uses)
+    await message.answer(
+        f"✅ **Promo Code Created!**\n• Code: `{data['coupon_code']}`\n• Discount: **{data['coupon_disc']:.0f}% OFF**\n• Max Uses: **{lim}**",
+        reply_markup=admin_main_kb(),
+        parse_mode="Markdown",
+    )
+
+
+@router.callback_query(F.data.startswith("adm_coup_del_"))
+async def cb_coup_del(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    code = callback.data.replace("adm_coup_del_", "", 1)
+    await db.delete_coupon(code)
+    await callback.answer(f"Deleted {code}!")
+    await cb_adm_coupons(callback)
+
+
+# ---------------- EXPORT ALL DATA BACKUP ----------------
+@router.callback_query(F.data == "adm_export")
+async def cb_adm_export(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    await callback.answer("⏳ Generating backup...")
+    data = await db.export_all_data()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
+    # 1. Full JSON backup
+    json_bytes = json.dumps(data, indent=2, default=str, ensure_ascii=False).encode("utf-8")
+    await callback.message.answer_document(
+        BufferedInputFile(json_bytes, filename=f"tools_bd_full_backup_{stamp}.json"),
+        caption=(
+            f"📥 <b>Full Database Backup</b>\n"
+            f"• Users: {len(data['users'])}\n"
+            f"• Products: {len(data['products'])}\n"
+            f"• Orders: {len(data['orders'])}\n"
+            f"• Deposits: {len(data['deposits'])}"
+        ),
+        parse_mode="HTML",
+    )
+
+    # 2. Users CSV
+    u_buf = io.StringIO()
+    u_writer = csv.writer(u_buf)
+    u_writer.writerow(["user_id", "username", "full_name", "balance", "total_spent", "referred_by", "referral_earnings", "is_banned", "created_at"])
+    for u in data["users"]:
+        u_writer.writerow([u["user_id"], u["username"], u["full_name"], u["balance"], u["total_spent"], u["referred_by"], u["referral_earnings"], u["is_banned"], u["created_at"]])
+    await callback.message.answer_document(
+        BufferedInputFile(u_buf.getvalue().encode("utf-8-sig"), filename=f"users_{stamp}.csv"),
+        caption="👥 Users CSV Export",
+    )
+
+    # 3. Orders CSV
+    o_buf = io.StringIO()
+    o_writer = csv.writer(o_buf)
+    o_writer.writerow(["id", "user_id", "product_name", "original_price", "discount_applied", "final_price", "status", "created_at"])
+    for o in data["orders"]:
+        o_writer.writerow([o["id"], o["user_id"], o["product_name"], o["original_price"], o["discount_applied"], o["final_price"], o["status"], o["created_at"]])
+    await callback.message.answer_document(
+        BufferedInputFile(o_buf.getvalue().encode("utf-8-sig"), filename=f"orders_{stamp}.csv"),
+        caption="📦 Orders CSV Export",
+    )
 
 
 # ---------------- PENDING MANUAL ORDERS ----------------

@@ -161,6 +161,7 @@ def product_detail_kb(
     product_id: int,
     plans: List[Dict[str, Any]] | None = None,
     emoji_ids: Dict[str, str] | None = None,
+    active_promo: Dict[str, Any] | None = None,
 ) -> InlineKeyboardMarkup:
     e = emoji_ids or {}
     back_id = (e.get("back_emoji_id") or "").strip() or None
@@ -184,6 +185,22 @@ def product_detail_kb(
                 callback_data=f"buy_prod_{product_id}",
                 style="success",
                 icon_custom_emoji_id=buy_id,
+            )
+        ])
+    if active_promo:
+        rows.append([
+            InlineKeyboardButton(
+                text=f"🎟 Promo: {active_promo['code']} (-{active_promo['discount_percent']:.0f}%) ✖",
+                callback_data=f"clear_promo_{product_id}",
+                style="primary",
+            )
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(
+                text="🎟 Apply Promo Code",
+                callback_data=f"apply_promo_{product_id}",
+                style="primary",
             )
         ])
     rows.append([
@@ -225,19 +242,23 @@ def admin_main_kb() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="🎁 Refer & Discount", callback_data="adm_refer_disc"),
+                InlineKeyboardButton(text="🎟 Promo Codes", callback_data="adm_coupons"),
+            ],
+            [
                 InlineKeyboardButton(text="💳 Payment Settings", callback_data="adm_payments"),
-            ],
-            [
                 InlineKeyboardButton(text="🔒 Force Join", callback_data="adm_force_join"),
+            ],
+            [
                 InlineKeyboardButton(text="🔗 Links (Channel/Support)", callback_data="adm_links"),
-            ],
-            [
                 InlineKeyboardButton(text="👤 User Manage", callback_data="adm_users"),
-                InlineKeyboardButton(text="📢 Broadcast", callback_data="adm_broadcast"),
             ],
             [
+                InlineKeyboardButton(text="📢 Broadcast", callback_data="adm_broadcast"),
                 InlineKeyboardButton(text="👑 Manage Admins", callback_data="adm_admins"),
+            ],
+            [
                 InlineKeyboardButton(text="📊 Bot Stats", callback_data="adm_stats"),
+                InlineKeyboardButton(text="📥 Export Backup", callback_data="adm_export"),
             ],
         ]
     )

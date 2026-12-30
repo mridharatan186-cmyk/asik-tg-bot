@@ -54,7 +54,22 @@ async def init_db():
                 total_spent DOUBLE PRECISION DEFAULT 0.0,
                 referred_by BIGINT DEFAULT NULL,
                 referral_earnings DOUBLE PRECISION DEFAULT 0.0,
+                active_promo TEXT DEFAULT '',
                 is_banned INTEGER DEFAULT 0,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        try:
+            await drv.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS active_promo TEXT DEFAULT ''")
+        except Exception:
+            pass
+        await drv.execute("""
+            CREATE TABLE IF NOT EXISTS coupons (
+                code TEXT PRIMARY KEY,
+                discount_percent DOUBLE PRECISION NOT NULL,
+                max_uses INTEGER DEFAULT 0,
+                used_count INTEGER DEFAULT 0,
+                is_active INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -167,7 +182,22 @@ async def init_db():
                     total_spent REAL DEFAULT 0.0,
                     referred_by INTEGER DEFAULT NULL,
                     referral_earnings REAL DEFAULT 0.0,
+                    active_promo TEXT DEFAULT '',
                     is_banned INTEGER DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            try:
+                await db.execute("ALTER TABLE users ADD COLUMN active_promo TEXT DEFAULT ''")
+            except Exception:
+                pass
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS coupons (
+                    code TEXT PRIMARY KEY,
+                    discount_percent REAL NOT NULL,
+                    max_uses INTEGER DEFAULT 0,
+                    used_count INTEGER DEFAULT 0,
+                    is_active INTEGER DEFAULT 1,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
@@ -627,8 +657,54 @@ async def delete_product_plan(plan_id: int):
     await drv.execute("DELETE FROM product_plans WHERE id = ?", (plan_id,))
 
 
+# ---------------- COUPONS / PROMO CODES ----------------
+async def create_coupon(code: str, discount_percent: float, max_uses: int = 0):
+    clean = code.strip().upper()
+    await drv.execute(
+        "INSERT INTO coupons (code, discount_percent, max_uses, used_count, is_active) "
+        "VALUES (?, ?, ?, 0, 1) ON CONFLICT(code) DO UPDATE SET discount_percent = excluded.discount_percent, max_uses = excluded.max_uses, is_active = 1",
+        (clean, float(discount_percent), int(max_uses)),
+    )
+
+
+async def get_coupons() -> List[Dict[str, Any]]:
+    return await drv.fetchall("SELECT * FROM coupons ORDER BY created_at DESC")
+
+
+async def get_coupon(code: str) -> Optional[Dict[str, Any]]:
+    clean = (code or "").strip().upper()
+    if not clean:
+        return None
+    return await drv.fetchone("SELECT * FROM coupons WHERE UPPER(code) = ?", (clean,))
+
+
+async def delete_coupon(code: str):
+    await drv.execute("DELETE FROM coupons WHERE UPPER(code) = ?", (code.strip().upper(),))
+
+
+async def set_user_promo(user_id: int, code: str):
+    await drv.execute(
+        "UPDATE users SET active_promo = ? WHERE user_id = ?",
+        (code.strip().upper(), user_id),
+    )
+
+
+async def get_valid_user_promo(user_id: int) -> Optional[Dict[str, Any]]:
+    u = await get_user(user_id)
+    if not u or not u.get("active_promo"):
+        return None
+    c = await get_coupon(u["active_promo"])
+    if not c or not c["is_active"]:
+        return None
+    if c["max_uses"] > 0 and c["used_count"] >= c["max_uses"]:
+        return None
+    return c
+
+
 async def calculate_effective_price(
-    product: Dict[str, Any], override_price: Optional[float] = None
+    product: Dict[str, Any],
+    override_price: Optional[float] = None,
+    promo_discount: float = 0.0,
 ) -> Dict[str, float]:
     orig = float(override_price if override_price is not None else product["price"])
     prod_disc = float(product.get("discount_percent") or 0.0)
@@ -637,12 +713,13 @@ async def calculate_effective_price(
     except ValueError:
         glob_disc = 0.0
 
-    total_disc_pct = min(95.0, max(0.0, prod_disc) + max(0.0, glob_disc))
+    total_disc_pct = min(95.0, max(0.0, prod_disc) + max(0.0, glob_disc) + max(0.0, promo_discount))
     final_price = round(orig * (1.0 - total_disc_pct / 100.0), 2)
     return {
         "original_price": orig,
         "product_discount": prod_disc,
         "global_discount": glob_disc,
+        "promo_discount": promo_discount,
         "total_discount_pct": total_disc_pct,
         "final_price": final_price,
     }
@@ -661,8 +738,14 @@ async def purchase_product(
         if not plan or plan["product_id"] != product_id:
             return {"ok": False, "error": "Selected plan is not available."}
 
+    promo = await get_valid_user_promo(user_id)
+    promo_pct = float(promo["discount_percent"]) if promo else 0.0
+    promo_code = promo["code"] if promo else ""
+
     override_price = float(plan["price"]) if plan else None
-    pricing = await calculate_effective_price(product, override_price=override_price)
+    pricing = await calculate_effective_price(
+        product, override_price=override_price, promo_discount=promo_pct
+    )
     final_price = pricing["final_price"]
     order_prod_name = f"{product['name']} ({plan['label']})" if plan else product["name"]
     effective_days = int(plan["duration_days"]) if plan else int(product.get("duration_days") or 0)
@@ -683,6 +766,16 @@ async def purchase_product(
                     "ok": False,
                     "error": f"Insufficient balance. Need {final_price:.2f}, you have {float(u['balance']):.2f}.",
                 }
+
+            if promo_code:
+                await tx.execute(
+                    "UPDATE coupons SET used_count = used_count + 1 WHERE code = ?",
+                    (promo_code,),
+                )
+                await tx.execute(
+                    "UPDATE users SET active_promo = '' WHERE user_id = ?",
+                    (user_id,),
+                )
 
             delivered = ""
             status = "completed"
@@ -954,4 +1047,17 @@ async def get_bot_stats() -> Dict[str, Any]:
         "total_deposits": int(dep_row["cnt"]) if dep_row else 0,
         "total_deposit_amount": float(dep_row["tot"]) if dep_row else 0.0,
         "pending_deposits": pending_deposits,
+    }
+
+
+async def export_all_data() -> Dict[str, Any]:
+    return {
+        "users": await drv.fetchall("SELECT * FROM users ORDER BY created_at DESC"),
+        "categories": await drv.fetchall("SELECT * FROM categories ORDER BY name ASC"),
+        "products": await drv.fetchall("SELECT * FROM products ORDER BY id ASC"),
+        "product_plans": await drv.fetchall("SELECT * FROM product_plans ORDER BY id ASC"),
+        "orders": await drv.fetchall("SELECT * FROM orders ORDER BY id DESC"),
+        "deposits": await drv.fetchall("SELECT * FROM deposits ORDER BY id DESC"),
+        "coupons": await drv.fetchall("SELECT * FROM coupons ORDER BY created_at DESC"),
+        "settings": await drv.fetchall("SELECT * FROM settings ORDER BY key ASC"),
     }

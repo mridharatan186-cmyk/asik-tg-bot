@@ -18,6 +18,10 @@ class TrackOrderStates(StatesGroup):
     waiting_order_id = State()
 
 
+class PromoStates(StatesGroup):
+    waiting_code = State()
+
+
 async def build_products_payload(category: str | None = None):
     products = await db.get_products(active_only=True, category=category)
     enriched = []
@@ -93,21 +97,23 @@ async def cb_back_to_products(callback: CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(F.data.startswith("view_prod_"))
-async def cb_view_product(callback: CallbackQuery):
-    prod_id = int(callback.data.split("_")[-1])
+async def _render_product_detail(target_msg, user_id: int, prod_id: int, edit: bool = True):
     product = await db.get_product(prod_id)
     if not product or not product["is_active"]:
-        await callback.answer("❌ Product not found or unavailable.", show_alert=True)
-        return
+        return False
+
+    promo = await db.get_valid_user_promo(user_id)
+    promo_pct = float(promo["discount_percent"]) if promo else 0.0
 
     plans = await db.get_product_plans(prod_id)
     enriched_plans = []
     for pl in plans:
-        pl_pr = await db.calculate_effective_price(product, override_price=float(pl["price"]))
+        pl_pr = await db.calculate_effective_price(
+            product, override_price=float(pl["price"]), promo_discount=promo_pct
+        )
         enriched_plans.append({**pl, "final_price": pl_pr["final_price"], "original_price": pl_pr["original_price"]})
 
-    pricing = await db.calculate_effective_price(product)
+    pricing = await db.calculate_effective_price(product, promo_discount=promo_pct)
     stock_info = ""
     if product["delivery_type"] == "auto":
         stock_count = await db.get_available_stock_count(prod_id)
@@ -131,18 +137,69 @@ async def cb_view_product(callback: CallbackQuery):
     else:
         price_line = f"💵 Price: **{fmt_money(pricing['final_price'])}**"
 
+    promo_line = f"\n🎟 Active Promo: **{promo['code']}** (-{promo_pct:.0f}%)" if promo else ""
     text = (
         f"🛍 **{product['name']}**\n\n"
         f"{product['description'] or 'No description.'}\n\n"
         f"{price_line}"
+        f"{promo_line}"
         f"{stock_info}\n"
         f"⚡ Delivery: **{product['delivery_type'].upper()}**"
     )
     s = await db.get_all_settings()
-    await callback.message.edit_text(
-        text, reply_markup=product_detail_kb(prod_id, enriched_plans, s), parse_mode="Markdown"
+    kb = product_detail_kb(prod_id, enriched_plans, s, active_promo=promo)
+    if edit:
+        await target_msg.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+    else:
+        await target_msg.answer(text, reply_markup=kb, parse_mode="Markdown")
+    return True
+
+
+@router.callback_query(F.data.startswith("view_prod_"))
+async def cb_view_product(callback: CallbackQuery):
+    prod_id = int(callback.data.split("_")[-1])
+    ok = await _render_product_detail(callback.message, callback.from_user.id, prod_id, edit=True)
+    if not ok:
+        await callback.answer("❌ Product not found or unavailable.", show_alert=True)
+        return
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("apply_promo_"))
+async def cb_apply_promo(callback: CallbackQuery, state: FSMContext):
+    prod_id = int(callback.data.split("_")[-1])
+    await state.update_data(promo_prod_id=prod_id)
+    await state.set_state(PromoStates.waiting_code)
+    await callback.message.answer(
+        "🎟 **Apply Promo / Coupon Code**\n\nEnter your Promo Code (e.g. `TOOLS20`):",
+        reply_markup=cancel_kb(),
+        parse_mode="Markdown",
     )
     await callback.answer()
+
+
+@router.message(PromoStates.waiting_code)
+async def fsm_apply_promo(message: Message, state: FSMContext):
+    code = (message.text or "").strip().upper()
+    data = await state.get_data()
+    prod_id = data.get("promo_prod_id")
+    c = await db.get_coupon(code)
+    if not c or not c["is_active"] or (c["max_uses"] > 0 and c["used_count"] >= c["max_uses"]):
+        await message.answer("❌ Invalid or expired Promo Code! Try again or tap Close:", reply_markup=cancel_kb())
+        return
+    await db.set_user_promo(message.from_user.id, c["code"])
+    await state.clear()
+    await message.answer(f"✅ Promo **{c['code']}** (-{c['discount_percent']:.0f}%) applied!", parse_mode="Markdown")
+    if prod_id:
+        await _render_product_detail(message, message.from_user.id, prod_id, edit=False)
+
+
+@router.callback_query(F.data.startswith("clear_promo_"))
+async def cb_clear_promo(callback: CallbackQuery):
+    prod_id = int(callback.data.split("_")[-1])
+    await db.set_user_promo(callback.from_user.id, "")
+    await callback.answer("Promo removed!")
+    await _render_product_detail(callback.message, callback.from_user.id, prod_id, edit=True)
 
 
 async def _execute_purchase(callback: CallbackQuery, prod_id: int, plan_id: int | None = None):
