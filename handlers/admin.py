@@ -280,8 +280,15 @@ async def cb_cat_del(callback: CallbackQuery):
     idx = int(callback.data.split("_")[-1])
     cats = await db.get_all_categories()
     if 0 <= idx < len(cats):
-        await db.delete_category(cats[idx])
-        await callback.answer(f"Deleted {cats[idx]}!")
+        cat_name = cats[idx]
+        ok, prod_cnt = await db.delete_category(cat_name)
+        if not ok:
+            await callback.answer(
+                f"⚠️ '{cat_name}' has {prod_cnt} product(s)! Move or delete those products first.",
+                show_alert=True,
+            )
+            return
+        await callback.answer(f"Deleted {cat_name}!")
     await cb_admin_cats(callback)
 
 

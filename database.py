@@ -515,9 +515,18 @@ async def add_category(name: str):
     await drv.execute("INSERT INTO categories (name) VALUES (?) ON CONFLICT DO NOTHING", (clean,))
 
 
-async def delete_category(name: str):
+async def delete_category(name: str) -> tuple[bool, int]:
+    cnt = int(
+        await drv.fetchval(
+            "SELECT COUNT(*) FROM products WHERE COALESCE(NULLIF(TRIM(category), ''), 'General') = ?",
+            (name,),
+        )
+        or 0
+    )
+    if cnt > 0:
+        return False, cnt
     await drv.execute("DELETE FROM categories WHERE name = ?", (name,))
-    await drv.execute("UPDATE products SET category = 'General' WHERE category = ?", (name,))
+    return True, 0
 
 
 async def get_products(active_only: bool = True, category: Optional[str] = None) -> List[Dict[str, Any]]:
