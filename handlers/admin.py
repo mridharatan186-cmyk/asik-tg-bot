@@ -40,8 +40,9 @@ class AdminStates(StatesGroup):
     plan_days = State()
     plan_price = State()
 
-    # Add category
+    # Add / rename category
     add_cat_name = State()
+    rename_cat_name = State()
 
     # Add extra admin
     add_admin_id = State()
@@ -235,16 +236,120 @@ async def cb_admin_cats(callback: CallbackQuery):
         [InlineKeyboardButton(text="➕ Add New Category", callback_data="adm_cat_add", style="success")]
     ]
     for idx, c in enumerate(cats):
+        cnt = len(await db.get_products(active_only=False, category=c))
         rows.append([
-            InlineKeyboardButton(text=f"🗑 Delete: {c}", callback_data=f"adm_cat_del_{idx}", style="danger")
+            InlineKeyboardButton(text=f"📁 {c} ({cnt} products)", callback_data=f"adm_cat_open_{idx}", style="primary")
         ])
     rows.append([InlineKeyboardButton(text="🔙 Back to Products", callback_data="adm_products")])
     await callback.message.edit_text(
-        "📁 **Manage Categories**\n\nAdd a new category or tap to remove an existing one:",
+        "📁 **Manage Categories**\n\nTap a category to view its products, rename, or delete:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="Markdown",
     )
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_cat_open_"))
+async def cb_cat_open(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    idx = int(callback.data.split("_")[-1])
+    cats = await db.get_all_categories()
+    if idx < 0 or idx >= len(cats):
+        await callback.answer("Category not found.", show_alert=True)
+        return
+    c = cats[idx]
+    prods = await db.get_products(active_only=False, category=c)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"🛒 View Products ({len(prods)})", callback_data=f"adm_cat_prods_{idx}", style="primary")],
+            [
+                InlineKeyboardButton(text="✏️ Rename Category", callback_data=f"adm_cat_ren_{idx}", style="success"),
+                InlineKeyboardButton(text="🗑 Delete Category", callback_data=f"adm_cat_fdel_{idx}", style="danger"),
+            ],
+            [InlineKeyboardButton(text="🔙 Back to Categories", callback_data="adm_cats")],
+        ]
+    )
+    await callback.message.edit_text(
+        f"📁 **Category: {c}**\n\n• Products inside: **{len(prods)}**\n\nChoose an action:",
+        reply_markup=kb,
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_cat_prods_"))
+async def cb_cat_prods(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    idx = int(callback.data.split("_")[-1])
+    cats = await db.get_all_categories()
+    if idx < 0 or idx >= len(cats):
+        return
+    c = cats[idx]
+    prods = await db.get_products(active_only=False, category=c)
+    rows = [[InlineKeyboardButton(text="➕ Add New Product", callback_data="adm_prod_add", style="success")]]
+    for p in prods:
+        icon = "🟢" if p["is_active"] else "🔴"
+        rows.append([
+            InlineKeyboardButton(text=f"{icon} {p['name']} ({p['price']})", callback_data=f"adm_prod_edit_{p['id']}")
+        ])
+    rows.append([InlineKeyboardButton(text="🔙 Back", callback_data=f"adm_cat_open_{idx}")])
+    await callback.message.edit_text(
+        f"🛒 **Products in {c}**\nTap any product to edit or delete:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("adm_cat_ren_"))
+async def cb_cat_ren_start(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        return
+    idx = int(callback.data.split("_")[-1])
+    cats = await db.get_all_categories()
+    if idx < 0 or idx >= len(cats):
+        return
+    await state.update_data(ren_old_cat=cats[idx])
+    await state.set_state(AdminStates.rename_cat_name)
+    await callback.message.edit_text(
+        f"✏️ **Rename Category `{cats[idx]}`**\n\nSend the new **Category Name**:",
+        reply_markup=cancel_kb(),
+        parse_mode="Markdown",
+    )
+    await callback.answer()
+
+
+@router.message(AdminStates.rename_cat_name)
+async def fsm_cat_rename(message: Message, state: FSMContext):
+    data = await state.get_data()
+    old_c = data["ren_old_cat"]
+    new_c = (message.text or "").strip()
+    await state.clear()
+    if not new_c:
+        await message.answer("❌ Invalid name.", reply_markup=admin_main_kb())
+        return
+    await db.rename_category(old_c, new_c)
+    await message.answer(
+        f"✅ Renamed **{old_c}** ➡️ **{new_c}**!",
+        reply_markup=admin_main_kb(),
+        parse_mode="Markdown",
+    )
+
+
+@router.callback_query(F.data.startswith("adm_cat_fdel_"))
+async def cb_cat_force_del(callback: CallbackQuery):
+    if not is_admin(callback.from_user.id):
+        return
+    idx = int(callback.data.split("_")[-1])
+    cats = await db.get_all_categories()
+    if idx < 0 or idx >= len(cats):
+        return
+    c = cats[idx]
+    await db.delete_category_force(c)
+    await callback.answer(f"Deleted category '{c}' & its products!", show_alert=True)
+    await cb_admin_cats(callback)
 
 
 @router.callback_query(F.data == "adm_cat_add")

@@ -515,6 +515,20 @@ async def add_category(name: str):
     await drv.execute("INSERT INTO categories (name) VALUES (?) ON CONFLICT DO NOTHING", (clean,))
 
 
+async def rename_category(old_name: str, new_name: str):
+    clean_new = new_name.strip()
+    if not clean_new or clean_new == old_name:
+        return
+    await drv.execute("INSERT INTO categories (name) VALUES (?) ON CONFLICT DO NOTHING", (clean_new,))
+    await drv.execute("UPDATE products SET category = ? WHERE COALESCE(NULLIF(TRIM(category), ''), 'General') = ?", (clean_new, old_name))
+    await drv.execute("DELETE FROM categories WHERE name = ?", (old_name,))
+
+
+async def delete_category_force(name: str):
+    await drv.execute("DELETE FROM products WHERE COALESCE(NULLIF(TRIM(category), ''), 'General') = ?", (name,))
+    await drv.execute("DELETE FROM categories WHERE name = ?", (name,))
+
+
 async def delete_category(name: str) -> tuple[bool, int]:
     cnt = int(
         await drv.fetchval(
